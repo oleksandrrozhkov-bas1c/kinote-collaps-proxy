@@ -16,6 +16,199 @@ function isAllowedCollapsHost(hostname) {
   );
 }
 
+const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
+(function(){
+  window.__kinoteAudioNames = [];
+  window.__kinoteEpisodeAudios = {};
+
+  function collectAudioNames(opts) {
+    try {
+      if (opts && opts.source && opts.source.audio && Array.isArray(opts.source.audio.names)) {
+        window.__kinoteAudioNames = opts.source.audio.names.slice();
+      }
+      if (opts && opts.playlist && Array.isArray(opts.playlist.seasons)) {
+        opts.playlist.seasons.forEach(function(se) {
+          (se.episodes || []).forEach(function(ep) {
+            if (ep && ep.audio && Array.isArray(ep.audio.names)) {
+              if (ep.hls) {
+                var key = ep.hls.split('?')[0];
+                window.__kinoteEpisodeAudios[key] = ep.audio.names.slice();
+              }
+              if (!window.__kinoteAudioNames.length) {
+                window.__kinoteAudioNames = ep.audio.names.slice();
+              }
+            }
+          });
+        });
+      }
+    } catch (_) {}
+  }
+  window.__kinoteCollectAudio = collectAudioNames;
+
+  function ensureStyles() {
+    if (document.getElementById('kinote-dl-style')) return;
+    var st = document.createElement('style');
+    st.id = 'kinote-dl-style';
+    st.textContent =
+      '#kinote-dl-bg{position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,0.78);' +
+      'backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:16px;' +
+      'font-family:-apple-system,BlinkMacSystemFont,"Inter",sans-serif;color:#fff;}' +
+      '#kinote-dl-box{width:100%;max-width:360px;background:#141419;border:1px solid rgba(255,204,0,0.3);' +
+      'border-radius:16px;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,0.85);}' +
+      '#kinote-dl-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;}' +
+      '#kinote-dl-title{font-size:16px;font-weight:800;color:#fff;}' +
+      '#kinote-dl-x{background:none;border:none;color:#888;font-size:20px;cursor:pointer;padding:2px 6px;line-height:1;}' +
+      '#kinote-dl-x:hover{color:#fff;}' +
+      '.kdl-field{margin-bottom:12px;}' +
+      '.kdl-label{display:block;font-size:11px;font-weight:700;color:#999;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:5px;}' +
+      '.kdl-sel{width:100%;padding:10px 12px;border-radius:10px;background:#0a0a0e;color:#fff;border:1px solid rgba(255,255,255,0.14);font-size:14px;font-weight:700;outline:none;}' +
+      '.kdl-sel:focus{border-color:#ffcc00;}' +
+      '.kdl-btn{width:100%;padding:12px;border-radius:11px;border:none;background:linear-gradient(135deg,#ffcc00,#e6a800);' +
+      'color:#000;font-size:14px;font-weight:900;cursor:pointer;margin-top:4px;}' +
+      '.kdl-btn:disabled{opacity:0.6;cursor:wait;}' +
+      '.kdl-status{font-size:12px;color:#ffcc00;margin-top:10px;line-height:1.4;text-align:center;min-height:16px;}' +
+      '.kdl-sub{font-size:11px;color:#888;margin-top:6px;text-align:center;}';
+    document.head.appendChild(st);
+  }
+
+  function closeModal() {
+    var el = document.getElementById('kinote-dl-bg');
+    if (el) el.remove();
+  }
+
+  function triggerHiddenDownload(finalUrl) {
+    var old = document.getElementById('kinote-dl-frame');
+    if (old) old.remove();
+    var fr = document.createElement('iframe');
+    fr.id = 'kinote-dl-frame';
+    fr.style.cssText = 'display:none;width:0;height:0;border:0;position:absolute;left:-9999px;';
+    fr.src = finalUrl;
+    document.body.appendChild(fr);
+  }
+
+  function parseM3u8(text) {
+    var lines = text.split(/\\r?\\n/);
+    var videos = [];
+    var audios = [];
+    var trackRe = /-([va]\\d+)\\.m3u8/;
+    var resRe = /RESOLUTION=(\\d+)x(\\d+)/;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (line.indexOf('#EXT-X-STREAM-INF:') === 0) {
+        var rm = line.match(resRe);
+        var next = lines[i + 1] || '';
+        var tm = next.match(trackRe);
+        if (rm && tm) {
+          var h = parseInt(rm[2], 10);
+          var label = h >= 1000 ? '1080p (Full HD)' : (h >= 700 ? '720p (HD)' : (h + 'p'));
+          videos.push({ id: tm[1], height: h, label: label + ' (' + rm[1] + 'x' + rm[2] + ')' });
+        }
+        i++;
+      } else if (line.indexOf('#EXT-X-MEDIA:') === 0) {
+        var am = line.match(trackRe);
+        if (am && audios.indexOf(am[1]) === -1) audios.push(am[1]);
+      }
+    }
+    videos.sort(function(a, b) { return b.height - a.height; });
+    return { videos: videos, audios: audios };
+  }
+
+  function openDownloadModal(rawDlUrl) {
+    ensureStyles();
+    closeModal();
+
+    var dlObj;
+    try { dlObj = new URL(rawDlUrl); } catch (_) { triggerHiddenDownload(rawDlUrl); return; }
+    var m3u8Url = dlObj.searchParams.get('m') || '';
+    var audioNames = window.__kinoteAudioNames || [];
+    if (m3u8Url) {
+      var baseKey = m3u8Url.split('?')[0];
+      if (window.__kinoteEpisodeAudios && window.__kinoteEpisodeAudios[baseKey]) {
+        audioNames = window.__kinoteEpisodeAudios[baseKey];
+      }
+    }
+
+    var bg = document.createElement('div');
+    bg.id = 'kinote-dl-bg';
+    bg.innerHTML =
+      '<div id="kinote-dl-box">' +
+        '<div id="kinote-dl-head">' +
+          '<span id="kinote-dl-title">Скачать видео (MP4)</span>' +
+          '<button type="button" id="kinote-dl-x">&times;</button>' +
+        '</div>' +
+        '<div id="kinote-dl-body"><div class="kdl-status">Загрузка списка качеств и озвучек...</div></div>' +
+      '</div>';
+    bg.onclick = function(e) { if (e.target === bg) closeModal(); };
+    document.body.appendChild(bg);
+    document.getElementById('kinote-dl-x').onclick = closeModal;
+
+    var body = document.getElementById('kinote-dl-body');
+    if (!m3u8Url) {
+      body.innerHTML = '<div class="kdl-status">Подготовка MP4... Скачивание начнётся через несколько секунд.</div>';
+      triggerHiddenDownload(rawDlUrl);
+      return;
+    }
+
+    fetch(m3u8Url).then(function(r) { return r.text(); }).then(function(text) {
+      var parsed = parseM3u8(text);
+      var html = '';
+      if (parsed.videos.length > 0) {
+        html += '<div class="kdl-field"><label class="kdl-label">Качество</label><select id="kdl-v" class="kdl-sel">';
+        parsed.videos.forEach(function(v) {
+          html += '<option value="' + v.id + '">' + v.label + '</option>';
+        });
+        html += '</select></div>';
+      }
+      var validAudios = parsed.audios.map(function(aid, idx) {
+        return { id: aid, name: audioNames[idx] || ('Дорожка ' + (idx + 1)) };
+      }).filter(function(a) { return a.name !== 'delete'; });
+
+      if (validAudios.length > 0) {
+        html += '<div class="kdl-field"><label class="kdl-label">Озвучка</label><select id="kdl-a" class="kdl-sel">';
+        validAudios.forEach(function(a) {
+          var safe = String(a.name).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          html += '<option value="' + a.id + '">' + safe + '</option>';
+        });
+        html += '</select></div>';
+      }
+      html += '<button type="button" class="kdl-btn" id="kdl-go">Скачать MP4</button>';
+      html += '<div class="kdl-status" id="kdl-st"></div>';
+      html += '<div class="kdl-sub">Без рекламы и лишних вкладок</div>';
+      body.innerHTML = html;
+
+      var goBtn = document.getElementById('kdl-go');
+      var stEl = document.getElementById('kdl-st');
+      goBtn.onclick = function() {
+        var u = new URL(rawDlUrl);
+        var vs = document.getElementById('kdl-v');
+        var as = document.getElementById('kdl-a');
+        if (vs && vs.value) u.searchParams.set('video', vs.value);
+        if (as && as.value) u.searchParams.set('audio', as.value);
+        goBtn.disabled = true;
+        goBtn.textContent = 'Подготовка файла...';
+        stEl.textContent = 'Сервер собирает MP4 — загрузка в браузере начнётся автоматически через 5–10 сек. Можно закрыть это окно.';
+        triggerHiddenDownload(u.toString());
+        setTimeout(function() {
+          if (goBtn) { goBtn.disabled = false; goBtn.textContent = 'Скачать ещё раз'; }
+        }, 8000);
+      };
+    }).catch(function() {
+      body.innerHTML = '<div class="kdl-status">Подготовка MP4... Скачивание начнётся автоматически через 5–10 сек.</div>';
+      triggerHiddenDownload(rawDlUrl);
+    });
+  }
+
+  var origOpen = window.open;
+  window.open = function(url, target) {
+    if (typeof url === 'string' && url.indexOf('dl.showvid.ws') !== -1) {
+      openDownloadModal(url);
+      return null;
+    }
+    return origOpen ? origOpen.apply(window, arguments) : null;
+  };
+})();
+</script>`;
+
 function patchCollapsHtml(html) {
   let out = html;
 
@@ -26,18 +219,15 @@ function patchCollapsHtml(html) {
   );
   out = out.replace(/adsConfig\s*=\s*\{[\s\S]+?\};/, "adsConfig = {};");
 
-  // 2. При клике на "Скачать" сразу открываем выбор качества и озвучки (без окна рекламы)
-  const dlHook =
-    "app = VenomPlayer.make(opts);" +
-    "try{if(app&&app.cp&&app.cp.download){" +
-    "app.cp.download.onConfirmed=null;" +
-    "app.cp.download._action=function(hideFold){" +
-    'if(typeof hideFold==="function")hideFold();' +
-    "var names=(app.config&&app.config.source&&app.config.source.audio&&app.config.source.audio.names)||[];" +
-    "this.startLoad(function(err){if(app.cp&&app.cp.message)app.cp.message.show(err);},names);" +
-    "};}}catch(_){}";
+  // 2. Внедряем наш хелпер скачивания (без новой вкладки + выбор качества/озвучки)
+  out = out.replace(/<\/head>/i, CLIENT_DL_HELPER + "\n</head>");
 
-  out = out.replace(/app\s*=\s*VenomPlayer\.make\(opts\);/, dlHook);
+  // 3. Сохраняем названия озвучек из opts перед VenomPlayer.make(opts)
+  out = out.replace(
+    /app\s*=\s*VenomPlayer\.make\(opts\);/,
+    "if(window.__kinoteCollectAudio)window.__kinoteCollectAudio(opts); app = VenomPlayer.make(opts);"
+  );
+
   return out;
 }
 
@@ -81,7 +271,6 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Диагностика: проверяем, принимает ли Collaps IP-адрес Render
     if (url.pathname === "/test") {
       const result = await fetchCollapsHtml("https://api.ortified.ws/embed/movie/180?host=linkpp.ink", req.headers);
       const patched = patchCollapsHtml(result.html);
@@ -94,7 +283,7 @@ const server = http.createServer(async (req, res) => {
             hasPlayer: patched.includes("VenomPlayer"),
             hasDownloadBtn: patched.includes("dl.showvid.ws"),
             adsRemoved: !patched.includes("distribrey.com"),
-            downloadHookInjected: patched.includes("this.startLoad")
+            downloadModalInjected: patched.includes("kinote-dl")
           },
           null,
           2
@@ -130,7 +319,6 @@ const server = http.createServer(async (req, res) => {
 
       try {
         const result = await fetchCollapsHtml(rawUrl, req.headers);
-        // Если Collaps вернул не 200 (например 422), автоматически откатываемся на прямой плеер
         if (result.status !== 200 || !result.html.includes("VenomPlayer")) {
           res.writeHead(302, { Location: fallbackUrl, "Cache-Control": "no-store" });
           res.end();
@@ -150,7 +338,6 @@ const server = http.createServer(async (req, res) => {
           res.end("Forbidden host");
           return;
         }
-        // При любой сетевой ошибке — плавный фоллбек на прямой Collaps
         res.writeHead(302, { Location: fallbackUrl, "Cache-Control": "no-store" });
         res.end();
       }
