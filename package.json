@@ -1,0 +1,12 @@
+{
+  "name": "kinote-collaps-proxy",
+  "version": "1.0.0",
+  "description": "Zero-dependency Collaps ad-free & direct download proxy for Kino'te",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
