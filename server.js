@@ -94,13 +94,15 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
     var audios = [];
     var trackRe = /-([va]\\d+)\\.m3u8/;
     var resRe = /RESOLUTION=(\\d+)x(\\d+)/;
+    var seenV = {};
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
       if (line.indexOf('#EXT-X-STREAM-INF:') === 0) {
         var rm = line.match(resRe);
         var next = lines[i + 1] || '';
         var tm = next.match(trackRe);
-        if (rm && tm) {
+        if (rm && tm && !seenV[tm[1]]) {
+          seenV[tm[1]] = true;
           var w = parseInt(rm[1], 10);
           var h = parseInt(rm[2], 10);
           var label = w >= 1800 ? '1080p (Full HD)' : (w >= 1200 ? '720p (HD)' : (w >= 800 ? '480p' : '360p'));
