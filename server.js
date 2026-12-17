@@ -76,14 +76,16 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
     if (el) el.remove();
   }
 
-  function triggerHiddenDownload(finalUrl) {
-    var old = document.getElementById('kinote-dl-frame');
-    if (old) old.remove();
-    var fr = document.createElement('iframe');
-    fr.id = 'kinote-dl-frame';
-    fr.style.cssText = 'display:none;width:0;height:0;border:0;position:absolute;left:-9999px;';
-    fr.src = finalUrl;
-    document.body.appendChild(fr);
+  function triggerDownload(finalUrl) {
+    // Синхронный переход внутри клика сохраняет user-gesture Chrome и не открывает новую вкладку
+    // (при Content-Disposition: attachment браузер остаётся на плеере и сразу запускает загрузку)
+    var a = document.createElement('a');
+    a.href = finalUrl;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function() { if (a.parentNode) a.remove(); }, 1000);
   }
 
   function parseM3u8(text) {
@@ -99,9 +101,10 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
         var next = lines[i + 1] || '';
         var tm = next.match(trackRe);
         if (rm && tm) {
+          var w = parseInt(rm[1], 10);
           var h = parseInt(rm[2], 10);
-          var label = h >= 1000 ? '1080p (Full HD)' : (h >= 700 ? '720p (HD)' : (h + 'p'));
-          videos.push({ id: tm[1], height: h, label: label + ' (' + rm[1] + 'x' + rm[2] + ')' });
+          var label = w >= 1800 ? '1080p (Full HD)' : (w >= 1200 ? '720p (HD)' : (w >= 800 ? '480p' : '360p'));
+          videos.push({ id: tm[1], width: w, height: h, label: label + ' (' + w + 'x' + h + ')' });
         }
         i++;
       } else if (line.indexOf('#EXT-X-MEDIA:') === 0) {
@@ -109,7 +112,7 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
         if (am && audios.indexOf(am[1]) === -1) audios.push(am[1]);
       }
     }
-    videos.sort(function(a, b) { return b.height - a.height; });
+    videos.sort(function(a, b) { return b.width - a.width; });
     return { videos: videos, audios: audios };
   }
 
@@ -118,7 +121,7 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
     closeModal();
 
     var dlObj;
-    try { dlObj = new URL(rawDlUrl); } catch (_) { triggerHiddenDownload(rawDlUrl); return; }
+    try { dlObj = new URL(rawDlUrl); } catch (_) { triggerDownload(rawDlUrl); return; }
     var m3u8Url = dlObj.searchParams.get('m') || '';
     var audioNames = window.__kinoteAudioNames || [];
     if (m3u8Url) {
@@ -145,7 +148,7 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
     var body = document.getElementById('kinote-dl-body');
     if (!m3u8Url) {
       body.innerHTML = '<div class="kdl-status">Подготовка MP4... Скачивание начнётся через несколько секунд.</div>';
-      triggerHiddenDownload(rawDlUrl);
+      triggerDownload(rawDlUrl);
       return;
     }
 
@@ -184,17 +187,18 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
         var as = document.getElementById('kdl-a');
         if (vs && vs.value) u.searchParams.set('video', vs.value);
         if (as && as.value) u.searchParams.set('audio', as.value);
+        var finalHref = u.toString();
         goBtn.disabled = true;
         goBtn.textContent = 'Подготовка файла...';
-        stEl.textContent = 'Сервер собирает MP4 — загрузка в браузере начнётся автоматически через 5–10 сек. Можно закрыть это окно.';
-        triggerHiddenDownload(u.toString());
+        stEl.innerHTML = 'Сервер собирает MP4 (5–10 сек)...<br><a href="' + finalHref.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener" style="color:#fff;text-decoration:underline;font-size:11px;display:inline-block;margin-top:6px;">Не началось? Открыть напрямую ↗</a>';
+        triggerDownload(finalHref);
         setTimeout(function() {
           if (goBtn) { goBtn.disabled = false; goBtn.textContent = 'Скачать ещё раз'; }
         }, 8000);
       };
     }).catch(function() {
       body.innerHTML = '<div class="kdl-status">Подготовка MP4... Скачивание начнётся автоматически через 5–10 сек.</div>';
-      triggerHiddenDownload(rawDlUrl);
+      triggerDownload(rawDlUrl);
     });
   }
 
