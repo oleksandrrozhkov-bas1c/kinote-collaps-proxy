@@ -207,6 +207,25 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
   var origOpen = window.open;
   window.open = function(url, target) {
     if (typeof url === 'string' && url.indexOf('dl.showvid.ws') !== -1) {
+      var audioNames = window.__kinoteAudioNames || [];
+      try {
+        var dlObj = new URL(url);
+        var m3 = dlObj.searchParams.get('m') || '';
+        var baseKey = m3.split('?')[0];
+        if (baseKey && window.__kinoteEpisodeAudios && window.__kinoteEpisodeAudios[baseKey]) {
+          audioNames = window.__kinoteEpisodeAudios[baseKey];
+        }
+        var title = dlObj.searchParams.get('title') || document.title || 'video';
+        if (window.top && window.top !== window) {
+          window.top.postMessage({
+            type: 'kinote_download',
+            url: url,
+            title: title,
+            audioNames: audioNames
+          }, '*');
+          return null;
+        }
+      } catch (_) {}
       openDownloadModal(url);
       return null;
     }
