@@ -20,9 +20,16 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
 (function(){
   window.__kinoteAudioNames = [];
   window.__kinoteEpisodeAudios = {};
+  var isAutoplay = false;
+  try {
+    isAutoplay = new URLSearchParams(window.location.search).get('autoplay') === '1';
+  } catch (_) {}
 
   function collectAudioNames(opts) {
     try {
+      if (opts && isAutoplay) {
+        opts.autoplay = true;
+      }
       if (opts && opts.source && opts.source.audio && Array.isArray(opts.source.audio.names)) {
         window.__kinoteAudioNames = opts.source.audio.names.slice();
       }
@@ -44,6 +51,77 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
     } catch (_) {}
   }
   window.__kinoteCollectAudio = collectAudioNames;
+
+  function showUnmutePill(app, video) {
+    if (document.getElementById('kinote-unmute-btn')) return;
+    var btn = document.createElement('button');
+    btn.id = 'kinote-unmute-btn';
+    btn.type = 'button';
+    btn.textContent = '\uD83D\uDD07 \u0412\u043A\u043B\u044E\u0447\u0438\u0442\u044C \u0437\u0432\u0443\u043A';
+    btn.style.cssText =
+      'position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:2147483646;' +
+      'background:rgba(15,15,20,0.9);color:#ffcc00;border:1px solid rgba(255,204,0,0.7);' +
+      'border-radius:999px;padding:9px 18px;font-size:13px;font-weight:800;cursor:pointer;' +
+      'font-family:-apple-system,BlinkMacSystemFont,"Inter",sans-serif;' +
+      'box-shadow:0 8px 24px rgba(0,0,0,0.75);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);';
+    var hide = function() { if (btn.parentNode) btn.remove(); };
+    btn.onclick = function(e) {
+      e.stopPropagation();
+      try {
+        if (video) { video.muted = false; video.volume = 1; }
+        if (app && typeof app.mute === 'function') app.mute(false);
+        if (app && typeof app.volume === 'function') app.volume(1);
+        if (video && video.paused) {
+          var rp = video.play();
+          if (rp && typeof rp.catch === 'function') rp.catch(function(){});
+        }
+      } catch (_) {}
+      hide();
+    };
+    if (video) {
+      video.addEventListener('volumechange', function() {
+        if (!video.muted && video.volume > 0) hide();
+      });
+    }
+    document.body.appendChild(btn);
+  }
+
+  window.__kinoteAfterMake = function(app) {
+    window.__kinoteApp = app;
+    if (!isAutoplay || !app) return;
+    var kicked = false;
+    function kickPlay() {
+      if (kicked) return;
+      kicked = true;
+      setTimeout(function() {
+        try {
+          var v = document.querySelector('#player video');
+          if (!v) return;
+          if (!v.paused && !v.muted) return;
+          if (!v.paused && v.muted) { showUnmutePill(app, v); return; }
+          var p = v.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(function() {
+              try {
+                v.muted = true;
+                if (typeof app.play === 'function') app.play();
+                var p2 = v.play();
+                if (p2 && typeof p2.then === 'function') {
+                  p2.then(function() { showUnmutePill(app, v); }).catch(function(){});
+                } else {
+                  showUnmutePill(app, v);
+                }
+              } catch (_) {}
+            });
+          }
+        } catch (_) {}
+      }, 450);
+    }
+    try {
+      if (typeof app.once === 'function') app.once('ready', kickPlay);
+    } catch (_) {}
+    setTimeout(kickPlay, 1500);
+  };
 
   function ensureStyles() {
     if (document.getElementById('kinote-dl-style')) return;
@@ -247,10 +325,10 @@ function patchCollapsHtml(html) {
   // 2. Внедряем наш хелпер скачивания (без новой вкладки + выбор качества/озвучки)
   out = out.replace(/<\/head>/i, CLIENT_DL_HELPER + "\n</head>");
 
-  // 3. Сохраняем названия озвучек из opts перед VenomPlayer.make(opts)
+  // 3. Сохраняем названия озвучек и подключаем автозапуск при autoplay=1
   out = out.replace(
     /app\s*=\s*VenomPlayer\.make\(opts\);/,
-    "if(window.__kinoteCollectAudio)window.__kinoteCollectAudio(opts); app = VenomPlayer.make(opts);"
+    "if(window.__kinoteCollectAudio)window.__kinoteCollectAudio(opts); app = VenomPlayer.make(opts); if(window.__kinoteAfterMake)window.__kinoteAfterMake(app);"
   );
 
   return out;
