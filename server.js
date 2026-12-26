@@ -88,10 +88,9 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
 
   window.__kinoteAfterMake = function(app) {
     window.__kinoteApp = app;
-    if (!isAutoplay || !app) return;
     var kicked = false;
-    function kickPlay() {
-      if (kicked) return;
+    function runPlay(forceNow) {
+      if (!forceNow && kicked) return;
       kicked = true;
       setTimeout(function() {
         try {
@@ -99,6 +98,7 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
           if (!v) return;
           if (!v.paused && !v.muted) return;
           if (!v.paused && v.muted) { showUnmutePill(app, v); return; }
+          if (forceNow && typeof app.play === 'function') app.play();
           var p = v.play();
           if (p && typeof p.catch === 'function') {
             p.catch(function() {
@@ -115,13 +115,33 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
             });
           }
         } catch (_) {}
-      }, 450);
+      }, forceNow ? 120 : 450);
     }
-    try {
-      if (typeof app.once === 'function') app.once('ready', kickPlay);
-    } catch (_) {}
-    setTimeout(kickPlay, 1500);
+    window.__kinoteRunPlay = function() { runPlay(true); };
+    if (isAutoplay || window.__kinotePendingPlay) {
+      try {
+        if (typeof app.once === 'function') app.once('ready', function() { runPlay(false); });
+      } catch (_) {}
+      setTimeout(function() { runPlay(false); }, 1200);
+    }
   };
+
+  window.addEventListener('message', function(ev) {
+    try {
+      var d = ev && ev.data;
+      if (d === 'kinote_play' || (d && d.type === 'kinote_play')) {
+        window.__kinotePendingPlay = true;
+        if (window.__kinoteRunPlay) window.__kinoteRunPlay();
+      } else if (d === 'kinote_pause' || (d && d.type === 'kinote_pause')) {
+        window.__kinotePendingPlay = false;
+        if (window.__kinoteApp && typeof window.__kinoteApp.pause === 'function') {
+          window.__kinoteApp.pause();
+        }
+        var v = document.querySelector('#player video');
+        if (v && !v.paused) v.pause();
+      }
+    } catch (_) {}
+  });
 
   function ensureStyles() {
     if (document.getElementById('kinote-dl-style')) return;
