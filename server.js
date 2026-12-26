@@ -20,6 +20,8 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
 (function(){
   window.__kinoteAudioNames = [];
   window.__kinoteEpisodeAudios = {};
+  window.__kinoteSeasons = null;
+  window.__kinoteSeriesTitle = '';
   var isAutoplay = false;
   try {
     isAutoplay = new URLSearchParams(window.location.search).get('autoplay') === '1';
@@ -34,19 +36,42 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
         window.__kinoteAudioNames = opts.source.audio.names.slice();
       }
       if (opts && opts.playlist && Array.isArray(opts.playlist.seasons)) {
+        if (opts.title) window.__kinoteSeriesTitle = String(opts.title);
+        var builtSeasons = [];
         opts.playlist.seasons.forEach(function(se) {
+          var sNum = Number(se && se.season) || 0;
+          var epsArr = [];
           (se.episodes || []).forEach(function(ep) {
-            if (ep && ep.audio && Array.isArray(ep.audio.names)) {
+            var epAud = (ep && ep.audio && Array.isArray(ep.audio.names)) ? ep.audio.names.slice() : [];
+            if (epAud.length) {
               if (ep.hls) {
                 var key = ep.hls.split('?')[0];
-                window.__kinoteEpisodeAudios[key] = ep.audio.names.slice();
+                window.__kinoteEpisodeAudios[key] = epAud;
               }
               if (!window.__kinoteAudioNames.length) {
-                window.__kinoteAudioNames = ep.audio.names.slice();
+                window.__kinoteAudioNames = epAud;
               }
             }
+            var eNum = Number(ep && ep.episode) || 0;
+            if (eNum > 0 && (ep.download || ep.hls)) {
+              epsArr.push({
+                episode: eNum,
+                title: String((ep && ep.title) || ''),
+                download: String((ep && ep.download) || ''),
+                hls: String((ep && ep.hls) || ''),
+                audioNames: epAud
+              });
+            }
           });
+          if (sNum > 0 && epsArr.length > 0) {
+            epsArr.sort(function(a, b) { return a.episode - b.episode; });
+            builtSeasons.push({ season: sNum, episodes: epsArr });
+          }
         });
+        if (builtSeasons.length > 0) {
+          builtSeasons.sort(function(a, b) { return a.season - b.season; });
+          window.__kinoteSeasons = builtSeasons;
+        }
       }
     } catch (_) {}
   }
@@ -315,11 +340,24 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
         }
         var title = dlObj.searchParams.get('title') || document.title || 'video';
         if (window.top && window.top !== window) {
+          var curS = null, curE = null;
+          if (window.__kinoteSeasons && baseKey) {
+            window.__kinoteSeasons.forEach(function(se) {
+              se.episodes.forEach(function(ep) {
+                var epKey = ep.hls ? ep.hls.split('?')[0] : '';
+                if (epKey && epKey === baseKey) { curS = se.season; curE = ep.episode; }
+              });
+            });
+          }
           window.top.postMessage({
             type: 'kinote_download',
             url: url,
             title: title,
-            audioNames: audioNames
+            seriesTitle: window.__kinoteSeriesTitle || title,
+            audioNames: audioNames,
+            seasons: window.__kinoteSeasons || null,
+            currentSeason: curS,
+            currentEpisode: curE
           }, '*');
           return null;
         }
