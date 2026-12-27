@@ -160,6 +160,42 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
       } catch (_) {}
       setTimeout(function() { runPlay(false); }, 1200);
     }
+
+    // Отправляем точный прогресс (currentTime + duration + percent) родителю для автоотметки на 80%
+    var lastTimeSent = 0;
+    var boundVid = null;
+    function sendVidProgress(v, force) {
+      try {
+        if (!v || !v.duration || !isFinite(v.duration) || v.duration < 30) return;
+        var ct = v.currentTime || 0;
+        if (!force && ct < 5) return;
+        var now = Date.now();
+        var pct = Math.min(100, Math.round((ct / v.duration) * 100));
+        if (!force && pct < 80 && now - lastTimeSent < 3500) return;
+        if (!force && pct >= 80 && now - lastTimeSent < 1500) return;
+        lastTimeSent = now;
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({
+            type: 'kinote_time',
+            time: Math.floor(ct),
+            duration: Math.floor(v.duration),
+            percent: pct,
+            ended: Boolean(v.ended)
+          }, '*');
+        }
+      } catch (_) {}
+    }
+    function attachVidTracker() {
+      try {
+        var v = document.querySelector('#player video');
+        if (!v || v === boundVid) return;
+        boundVid = v;
+        v.addEventListener('timeupdate', function() { sendVidProgress(v, false); });
+        v.addEventListener('ended', function() { sendVidProgress(v, true); });
+      } catch (_) {}
+    }
+    attachVidTracker();
+    setInterval(attachVidTracker, 2000);
   };
 
   window.addEventListener('message', function(ev) {
