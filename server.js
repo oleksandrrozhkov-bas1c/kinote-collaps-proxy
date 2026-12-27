@@ -22,6 +22,8 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
   window.__kinoteEpisodeAudios = {};
   window.__kinoteSeasons = null;
   window.__kinoteSeriesTitle = '';
+  window.__kinoteDashUrl = '';
+  window.__kinoteEpisodeDash = {};
   var isAutoplay = false;
   try {
     isAutoplay = new URLSearchParams(window.location.search).get('autoplay') === '1';
@@ -32,8 +34,13 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
       if (opts && isAutoplay) {
         opts.autoplay = true;
       }
-      if (opts && opts.source && opts.source.audio && Array.isArray(opts.source.audio.names)) {
-        window.__kinoteAudioNames = opts.source.audio.names.slice();
+      if (opts && opts.source) {
+        if (opts.source.audio && Array.isArray(opts.source.audio.names)) {
+          window.__kinoteAudioNames = opts.source.audio.names.slice();
+        }
+        if (opts.source.dash) {
+          window.__kinoteDashUrl = String(opts.source.dash);
+        }
       }
       if (opts && opts.playlist && Array.isArray(opts.playlist.seasons)) {
         if (opts.title) window.__kinoteSeriesTitle = String(opts.title);
@@ -52,6 +59,9 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
                 window.__kinoteAudioNames = epAud;
               }
             }
+            if (ep && ep.hls && ep.dash) {
+              window.__kinoteEpisodeDash[ep.hls.split('?')[0]] = String(ep.dash);
+            }
             var eNum = Number(ep && ep.episode) || 0;
             if (eNum > 0 && (ep.download || ep.hls)) {
               epsArr.push({
@@ -59,6 +69,7 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
                 title: String((ep && ep.title) || ''),
                 download: String((ep && ep.download) || ''),
                 hls: String((ep && ep.hls) || ''),
+                dash: String((ep && ep.dash) || ''),
                 audioNames: epAud
               });
             }
@@ -349,9 +360,11 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
               });
             });
           }
+          var dashForCurrent = (baseKey && window.__kinoteEpisodeDash && window.__kinoteEpisodeDash[baseKey]) || window.__kinoteDashUrl || '';
           window.top.postMessage({
             type: 'kinote_download',
             url: url,
+            dash: dashForCurrent,
             title: title,
             seriesTitle: window.__kinoteSeriesTitle || title,
             audioNames: audioNames,
