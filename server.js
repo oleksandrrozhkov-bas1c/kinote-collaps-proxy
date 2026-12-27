@@ -22,23 +22,15 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
   window.__kinoteEpisodeAudios = {};
   window.__kinoteSeasons = null;
   window.__kinoteSeriesTitle = '';
-  window.__kinoteWantQuality = null;
-  window.__kinoteWantAudio = null;
   var isAutoplay = false;
   try {
-    var initSp = new URLSearchParams(window.location.search);
-    isAutoplay = initSp.get('autoplay') === '1';
-    if (initSp.get('q')) window.__kinoteWantQuality = initSp.get('q');
-    if (initSp.get('aud')) window.__kinoteWantAudio = initSp.get('aud');
+    isAutoplay = new URLSearchParams(window.location.search).get('autoplay') === '1';
   } catch (_) {}
 
   function collectAudioNames(opts) {
     try {
       if (opts && isAutoplay) {
         opts.autoplay = true;
-      }
-      if (opts && window.__kinoteWantQuality && !isNaN(Number(window.__kinoteWantQuality))) {
-        opts.quality = Number(window.__kinoteWantQuality);
       }
       if (opts && opts.source && opts.source.audio && Array.isArray(opts.source.audio.names)) {
         window.__kinoteAudioNames = opts.source.audio.names.slice();
@@ -121,161 +113,6 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
 
   window.__kinoteAfterMake = function(app) {
     window.__kinoteApp = app;
-    var streamState = {
-      qualities: [],
-      activeQuality: null,
-      audios: [],
-      activeAudio: 0,
-      changeQualityFn: null
-    };
-
-    function emitStreamInfo() {
-      try {
-        if (window.parent && window.parent !== window) {
-          window.parent.postMessage({
-            type: 'kinote_stream_info',
-            qualities: streamState.qualities.slice(),
-            activeQuality: streamState.activeQuality,
-            audios: streamState.audios.slice(),
-            activeAudio: streamState.activeAudio
-          }, '*');
-        }
-      } catch (_) {}
-    }
-    window.__kinoteEmitStreamInfo = emitStreamInfo;
-
-    function applyQuality(val) {
-      if (val === undefined || val === null || val === '') return;
-      window.__kinoteWantQuality = val;
-      try {
-        var list = streamState.qualities;
-        var target = val;
-        if (list.length) {
-          var found = list.find(function(q) { return String(q) === String(val) || Number(q) === Number(val); });
-          if (found !== undefined) target = found;
-        }
-        var setObj = app && app.cp && app.cp.settings;
-        if (setObj && typeof setObj.selectQuality === 'function') {
-          setObj.selectQuality(target);
-        } else if (typeof streamState.changeQualityFn === 'function') {
-          streamState.changeQualityFn(target);
-          if (app && typeof app.updateQuality === 'function') app.updateQuality(target);
-        }
-        streamState.activeQuality = target;
-        emitStreamInfo();
-      } catch (_) {}
-    }
-    window.__kinoteApplyQuality = applyQuality;
-
-    function applyAudio(idxOrName) {
-      if (idxOrName === undefined || idxOrName === null || idxOrName === '') return;
-      window.__kinoteWantAudio = idxOrName;
-      try {
-        var list = (app && app.source && Array.isArray(app.source.audioList) && app.source.audioList.length)
-          ? app.source.audioList
-          : streamState.audios;
-        if (!list || !list.length) return;
-        var idx = -1;
-        if (typeof idxOrName === 'number' && idxOrName >= 0 && idxOrName < list.length) {
-          idx = idxOrName;
-        } else {
-          idx = list.findIndex(function(nm) { return String(nm) === String(idxOrName); });
-          if (idx < 0 && !isNaN(Number(idxOrName))) {
-            var n = parseInt(idxOrName, 10);
-            if (n >= 0 && n < list.length) idx = n;
-          }
-        }
-        if (idx < 0) return;
-        if (app && app.source) {
-          app.source.audio = idx;
-        }
-        var setObj = app && app.cp && app.cp.settings;
-        if (setObj && typeof setObj.markSound === 'function') {
-          setObj.markSound(idx, list[idx]);
-        }
-        streamState.activeAudio = idx;
-        emitStreamInfo();
-      } catch (_) {}
-    }
-    window.__kinoteApplyAudio = applyAudio;
-
-    function syncFromPlayer() {
-      try {
-        var setObj = app && app.cp && app.cp.settings;
-        if (setObj) {
-          if (Array.isArray(setObj.qualities) && setObj.qualities.length) {
-            streamState.qualities = setObj.qualities.slice();
-          }
-          if (setObj.currentQuality && setObj.currentQuality !== '-') {
-            streamState.activeQuality = setObj.currentQuality;
-          }
-          if (typeof setObj.changeQuality === 'function') {
-            streamState.changeQualityFn = setObj.changeQuality;
-          }
-        }
-        if (app && app.source && Array.isArray(app.source.audioList) && app.source.audioList.length) {
-          streamState.audios = app.source.audioList.slice();
-          if (typeof app.source.originalAudio === 'number' && typeof app.source.audioIndexFromOriginal === 'function') {
-            var curA = app.source.audioIndexFromOriginal(app.source.originalAudio);
-            if (curA >= 0) streamState.activeAudio = curA;
-          }
-        } else if (!streamState.audios.length && Array.isArray(window.__kinoteAudioNames) && window.__kinoteAudioNames.length) {
-          streamState.audios = window.__kinoteAudioNames.filter(function(n) { return n && n !== 'delete'; });
-        }
-        if (streamState.qualities.length || streamState.audios.length) {
-          emitStreamInfo();
-        }
-      } catch (_) {}
-    }
-
-    try {
-      if (app && app.source && typeof app.source.on === 'function') {
-        app.source.on('quality', function(qObj) {
-          if (!qObj) return;
-          if (Array.isArray(qObj.list)) streamState.qualities = qObj.list.slice();
-          if (qObj.active !== undefined) streamState.activeQuality = qObj.active;
-          if (typeof qObj.change === 'function') streamState.changeQualityFn = qObj.change;
-          if (window.__kinoteWantQuality !== null) {
-            var wq = window.__kinoteWantQuality;
-            window.__kinoteWantQuality = null;
-            applyQuality(wq);
-          } else {
-            emitStreamInfo();
-          }
-        });
-        app.source.on('levelSwitch', function(lvlIdx) {
-          var setObj = app && app.cp && app.cp.settings;
-          if (setObj && setObj.currentQuality && setObj.currentQuality !== '-') {
-            streamState.activeQuality = setObj.currentQuality;
-          } else if (streamState.qualities[lvlIdx] !== undefined) {
-            streamState.activeQuality = streamState.qualities[lvlIdx];
-          }
-          emitStreamInfo();
-        });
-        app.source.on('audioList', function(list) {
-          if (Array.isArray(list)) streamState.audios = list.slice();
-          if (typeof app.source.defaultAudio === 'number' && app.source.defaultAudio >= 0) {
-            streamState.activeAudio = app.source.defaultAudio;
-          }
-          if (window.__kinoteWantAudio !== null) {
-            var wa = window.__kinoteWantAudio;
-            window.__kinoteWantAudio = null;
-            setTimeout(function() { applyAudio(wa); }, 60);
-          } else {
-            emitStreamInfo();
-          }
-        });
-        app.source.on('audioSwitch', function(idx) {
-          if (typeof idx === 'number' && idx >= 0) streamState.activeAudio = idx;
-          emitStreamInfo();
-        });
-      }
-    } catch (_) {}
-
-    setTimeout(syncFromPlayer, 250);
-    setTimeout(syncFromPlayer, 1000);
-    setTimeout(syncFromPlayer, 2500);
-
     var kicked = false;
     function runPlay(forceNow) {
       if (!forceNow && kicked) return;
@@ -327,12 +164,6 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
         }
         var v = document.querySelector('#player video');
         if (v && !v.paused) v.pause();
-      } else if (d && d.type === 'kinote_set_quality') {
-        if (window.__kinoteApplyQuality) window.__kinoteApplyQuality(d.value);
-      } else if (d && d.type === 'kinote_set_audio') {
-        if (window.__kinoteApplyAudio) window.__kinoteApplyAudio(d.index !== undefined ? d.index : d.name);
-      } else if (d && d.type === 'kinote_get_stream_info') {
-        if (window.__kinoteEmitStreamInfo) window.__kinoteEmitStreamInfo();
       }
     } catch (_) {}
   });
