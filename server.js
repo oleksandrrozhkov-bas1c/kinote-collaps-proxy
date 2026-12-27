@@ -164,7 +164,7 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
     // Отправляем точный прогресс (currentTime + duration + percent) родителю для автоотметки на 80%
     var lastTimeSent = 0;
     var boundVid = null;
-    function sendVidProgress(v, force) {
+    function sendVidProgress(v, force, isPause) {
       try {
         if (!v || !v.duration || !isFinite(v.duration) || v.duration < 30) return;
         var ct = v.currentTime || 0;
@@ -180,7 +180,8 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
             time: Math.floor(ct),
             duration: Math.floor(v.duration),
             percent: pct,
-            ended: Boolean(v.ended)
+            ended: Boolean(v.ended),
+            paused: Boolean(isPause)
           }, '*');
         }
       } catch (_) {}
@@ -190,8 +191,9 @@ const CLIENT_DL_HELPER = `<script data-name="kinote-dl">
         var v = document.querySelector('#player video');
         if (!v || v === boundVid) return;
         boundVid = v;
-        v.addEventListener('timeupdate', function() { sendVidProgress(v, false); });
-        v.addEventListener('ended', function() { sendVidProgress(v, true); });
+        v.addEventListener('timeupdate', function() { sendVidProgress(v, false, false); });
+        v.addEventListener('pause', function() { if (v.currentTime > 5 && !v.ended) sendVidProgress(v, true, true); });
+        v.addEventListener('ended', function() { sendVidProgress(v, true, false); });
       } catch (_) {}
     }
     attachVidTracker();
